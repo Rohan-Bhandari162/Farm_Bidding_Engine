@@ -7,7 +7,7 @@
     "dev": "ts-node-dev --respawn src/index.ts",
     "typecheck": "tsc --noEmit",
     "build": "tsc",
-    "migrate": "ts-node scripts/migrate.ts",
+    "migrate": "ts-node src/scripts/migrate.ts",
     "test:integration": "node --test -r ts-node/register frontend/test/integration.test.cjs"
   },
   "keywords": [],
