@@ -53,6 +53,13 @@ async function registerAndLogin(name, role) {
 }
 
 before(async () => {
+  const databaseName = process.env.DB_NAME || "";
+  if (!/(^test$|[_-]test$)/i.test(databaseName)) {
+    throw new Error(
+      "Refusing to run destructive integration tests unless DB_NAME ends in 'test'.",
+    );
+  }
+
   await runMigrations();
   await pool.query("TRUNCATE TABLE bids, auctions, users RESTART IDENTITY CASCADE");
 
