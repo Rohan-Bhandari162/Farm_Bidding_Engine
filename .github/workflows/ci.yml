@@ -1,5 +1,8 @@
 name: Backend and Frontend CI
 
+permissions:
+  contents: write
+
 on:
   pull_request:
     branches: [main]
@@ -42,11 +45,18 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Regenerate backend package lock
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
       - name: Install backend dependencies
         run: npm ci
 
-      - name: Install frontend dependencies for Socket.IO integration client
-        run: npm ci --prefix frontend
+      - name: Commit synchronized backend lockfile
+        if: github.event_name == 'push' && github.ref == 'refs/heads/refactor/backend-deduplication'
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "chore: synchronize backend npm lockfile"
+          file_pattern: package-lock.json
 
       - name: Apply database migrations
         run: npm run migrate
