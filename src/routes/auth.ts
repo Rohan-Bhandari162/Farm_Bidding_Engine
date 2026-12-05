@@ -1,96 +1,86 @@
-import { Router, Response } from "express";
-import { Pool } from "pg";
+import { Router, Request, Response } from "express";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
-import { AuthenticatedRequest } from "../middleware/auth";
+import pool from "../config/db";
+import { authenticateToken } from "../middleware/auth";
 
 const router = Router();
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
-// Registration Route
-router.post("/register", async (req, res) => {
-  const { email, password, role, name, businessTaxId, businessLicenseUrl } =
-    req.body;
-
-  if (!email || !password || !role || !name || !businessTaxId) {
-    return res
-      .status(400)
-      .json({ error: "Missing required credentials or verification info" });
-  }
-
+router.post("/users", async (req: Request, res: Response) => {
   try {
-    const userExists = await pool.query(
-      "SELECT id FROM users WHERE email = $1",
-      [email],
-    );
-    if (userExists.rows.length > 0) {
-      return res.status(400).json({ error: "Email already registered" });
+    const { name, role, password } = req.body;
+
+    if (!password || typeof password !== "string" || password.length < 6) {
+      res.status(400).json({ error: "Password must be at least 6 characters long." });
+      return;
+    }
+    if (role !== "FARMER" && role !== "RESTAURANT") {
+      res.status(400).json({ error: "Role must be strictly FARMER or RESTAURANT" });
+      return;
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
-
-    // New signups default to 'pending'
     const newUser = await pool.query(
-      `INSERT INTO users (email, password, role, name, business_tax_id, business_license_url, status) 
-       VALUES ($1, $2, $3, $4, $5, $6, 'pending') RETURNING id, email, role, status`,
-      [
-        email,
-        hashedPassword,
-        role,
-        name,
-        businessTaxId,
-        businessLicenseUrl || null,
-      ],
+      "INSERT INTO users (name, role, password) VALUES($1, $2, $3) RETURNING id, name, role",
+      [name, role, hashedPassword],
     );
 
-    res.status(201).json({
-      message:
-        "Registration successful. Your account is under verification review.",
-      user: newUser.rows[0],
-    });
+    res.status(201).json({ message: "User created successfully", user: newUser.rows[0] });
   } catch (error) {
-    res
-      .status(500)
-      .json({ error: "Internal server error during registration" });
+    console.error("Create user error:", error);
+    res.status(500).json({ error: "Internal Server Error while creating user" });
   }
 });
 
-// Login Route
-router.post("/login", async (req, res) => {
-  const { email, password } = req.body;
-
+router.post("/login", async (req: Request, res: Response) => {
   try {
-    const result = await pool.query("SELECT * FROM users WHERE email = $1", [
-      email,
-    ]);
-    if (result.rows.length === 0) {
-      return res.status(400).json({ error: "Invalid credentials" });
+    const { name, password } = req.body;
+    const userResult = await pool.query("SELECT * FROM users WHERE name = $1", [name]);
+
+    if (userResult.rowCount === 0) {
+      res.status(401).json({ error: "Invalid credentials." });
+      return;
     }
 
-    const user = result.rows[0];
-    const match = await bcrypt.compare(password, user.password);
-    if (!match) {
-      return res.status(400).json({ error: "Invalid credentials" });
+    const user = userResult.rows[0];
+    const validPassword = await bcrypt.compare(password, user.password);
+    if (!validPassword) {
+      res.status(401).json({ error: "Invalid credentials." });
+      return;
     }
 
-    // Embed account verification status in the token
-    const token = jwt.sign(
-      { id: user.id, role: user.role, status: user.status },
-      process.env.JWT_SECRET || "fallback_secret",
-      { expiresIn: "1d" },
-    );
+    const secret = process.env.JWT_SECRET;
+    if (!secret) {
+      res.status(500).json({ error: "Server authentication is not configured." });
+      return;
+    }
 
-    res.json({
+    const token = jwt.sign({ id: user.id, role: user.role }, secret, { expiresIn: "2h" });
+    res.status(200).json({
+      message: "Login successful!",
       token,
-      user: {
-        id: user.id,
-        name: user.name,
-        role: user.role,
-        status: user.status,
-      },
+      user: { id: user.id, name: user.name, role: user.role },
     });
   } catch (error) {
-    res.status(500).json({ error: "Internal server error during login" });
+    console.error("Login error:", error);
+    res.status(500).json({ error: "Internal Server Error during login" });
+  }
+});
+
+router.get("/me", authenticateToken, async (req: Request, res: Response) => {
+  try {
+    const userResult = await pool.query(
+      "SELECT id, name, role FROM users WHERE id = $1",
+      [req.user!.id],
+    );
+    if (userResult.rowCount === 0) {
+      res.status(404).json({ error: "User not found" });
+      return;
+    }
+    res.json({ user: userResult.rows[0] });
+  } catch (error) {
+    console.error("Fetch profile error:", error);
+    res.status(500).json({ error: "Failed to fetch user profile" });
   }
 });
 
