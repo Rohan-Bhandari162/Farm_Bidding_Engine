@@ -76,6 +76,15 @@ app.use((error: unknown, _req: Request, res: Response, _next: express.NextFuncti
     res.status(403).json({ error: error.message });
     return;
   }
+  if (typeof error === "object" && error !== null && "status" in error) {
+    const status = Number(error.status);
+    if (Number.isInteger(status) && status >= 400 && status < 500) {
+      res.status(status).json({
+        error: status === 413 ? "Request body is too large." : "Invalid request.",
+      });
+      return;
+    }
+  }
   console.error("Unhandled request error:", error);
   res.status(500).json({ error: "Internal Server Error" });
 });
@@ -86,8 +95,9 @@ httpServer.listen(PORT, () => {
 
 const shutdown = (signal: string) => {
   console.log(`${signal} received. Closing server gracefully...`);
-  httpServer.close(() => {
-    io.close();
+  // Close Socket.IO first so active websocket connections cannot keep the
+  // HTTP server open indefinitely, then release the PostgreSQL pool.
+  io.close(() => {
     pool.end().finally(() => process.exit(0));
   });
 };
