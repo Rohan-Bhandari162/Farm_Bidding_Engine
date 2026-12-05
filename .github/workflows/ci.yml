@@ -1,5 +1,9 @@
 name: Backend and Frontend CI
 
+concurrency:
+  group: farm-bidding-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
