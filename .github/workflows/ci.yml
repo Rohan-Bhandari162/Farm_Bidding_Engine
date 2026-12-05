@@ -1,8 +1,5 @@
 name: Backend and Frontend CI
 
-permissions:
-  contents: write
-
 on:
   pull_request:
     branches: [main]
@@ -80,24 +77,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Regenerate frontend package lock
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-
-      - name: Upload regenerated frontend lockfile
-        uses: actions/upload-artifact@v4
-        with:
-          name: frontend-package-lock
-          path: frontend/package-lock.json
-          if-no-files-found: error
-
-      - name: Commit synchronized frontend lockfile
-        if: github.event_name == 'push' && github.ref == 'refs/heads/refactor/backend-deduplication'
-        uses: stefanzweifel/git-auto-commit-action@v5
-        with:
-          commit_message: "chore: synchronize frontend npm lockfile"
-          file_pattern: frontend/package-lock.json
-
-      - name: Verify clean frontend install
+      - name: Install frontend dependencies
         run: npm ci
 
       - name: Lint frontend
