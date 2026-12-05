@@ -122,7 +122,7 @@ export default function App() {
   // Helper to calculate auction remaining time and validity
   const getAuctionTimeStatus = (dateStr: string) => {
     const endTime = new Date(dateStr).getTime();
-    const now = Date.now();
+    const now = currentTime;
     const diffMs = endTime - now;
     const isExpired = diffMs <= 0;
 
@@ -209,7 +209,9 @@ export default function App() {
 
   // Initial Load & Socket listeners
   useEffect(() => {
-    fetchAuctions();
+    // This request is asynchronous; its response populates the initial remote data.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void fetchAuctions();
 
     // Immediately synchronize connection state
     if (socket.connected) {
@@ -270,7 +272,7 @@ export default function App() {
       socket.off("auction_created", onAuctionCreated);
       socket.off("auction_deleted", onAuctionDeleted);
     };
-  }, []);
+  }, [addToast, fetchAuctions]);
 
   // Handle Login
   const handleLogin = async (e: React.FormEvent) => {
@@ -297,7 +299,7 @@ export default function App() {
       } else {
         addToast(data.error || "Login failed. Check your credentials.", "error");
       }
-    } catch (err) {
+    } catch {
       addToast("Server connection error. Please make sure the backend is running.", "error");
     } finally {
       setAuthLoading(false);
@@ -345,7 +347,7 @@ export default function App() {
       } else {
         addToast(data.error || "Registration failed.", "error");
       }
-    } catch (err) {
+    } catch {
       addToast("Server connection error during registration.", "error");
     } finally {
       setAuthLoading(false);
@@ -403,7 +405,7 @@ export default function App() {
       } else {
         addToast(data.error || "Failed to create auction.", "error");
       }
-    } catch (err) {
+    } catch {
       addToast("Error contacting server.", "error");
     } finally {
       setCreatingAuction(false);
@@ -474,7 +476,7 @@ export default function App() {
       } else {
         addToast(data.error || "Bid could not be accepted.", "error");
       }
-    } catch (err) {
+    } catch {
       addToast("Server communication error.", "error");
     }
   };
@@ -486,18 +488,18 @@ export default function App() {
   }, [auctions, user]);
 
   const activeFarmerCount = useMemo(() => {
-    const now = Date.now();
+    const now = currentTime;
     return farmerAuctions.filter((a) => new Date(a.end_time).getTime() > now).length;
-  }, [farmerAuctions]);
+  }, [farmerAuctions, currentTime]);
 
   const concludedFarmerCount = useMemo(() => {
-    const now = Date.now();
+    const now = currentTime;
     return farmerAuctions.filter((a) => new Date(a.end_time).getTime() <= now).length;
-  }, [farmerAuctions]);
+  }, [farmerAuctions, currentTime]);
 
   // Filtered auctions based on role and tab
   const displayedAuctions = useMemo(() => {
-    const now = Date.now();
+    const now = currentTime;
 
     // FARMER'S PRODUCE LISTINGS
     if (activeTab === "my-listings" && user?.role === "FARMER") {
