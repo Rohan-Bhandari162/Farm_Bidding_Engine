@@ -1,6 +1,6 @@
 import { readdir, readFile } from "fs/promises";
 import path from "path";
-import pool from "../src/config/db";
+import pool from "../config/db";
 
 const migrationsDirectory = path.resolve(process.cwd(), "migrations");
 
