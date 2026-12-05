@@ -1,4 +1,4 @@
-name: Backend CI
+name: Backend and Frontend CI
 
 on:
   pull_request:
@@ -7,8 +7,8 @@ on:
     branches: [main, refactor/backend-deduplication]
 
 jobs:
-  typecheck:
-    name: TypeScript typecheck and build
+  backend:
+    name: Backend typecheck and build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -20,11 +20,37 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Install dependencies
+      - name: Install backend dependencies
         run: npm ci
 
-      - name: Run TypeScript typecheck
+      - name: Run backend typecheck
         run: npm run typecheck
 
       - name: Build backend
+        run: npm run build
+
+  frontend:
+    name: Frontend lint and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Lint frontend
+        run: npm run lint
+
+      - name: Build frontend
         run: npm run build
