@@ -1,24 +1,30 @@
 import { Router, Request, Response } from "express";
+import { rateLimit } from "express-rate-limit";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import pool from "../config/db";
 import { authenticateToken } from "../middleware/auth";
+import { formatValidationError, loginSchema, registerSchema } from "../validation/schemas";
 
 const router = Router();
 
-router.post("/users", async (req: Request, res: Response) => {
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "Too many authentication attempts. Please try again later." },
+});
+
+router.post("/users", authLimiter, async (req: Request, res: Response) => {
+  const parsed = registerSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: formatValidationError(parsed.error.issues) });
+    return;
+  }
+
+  const { name, role, password } = parsed.data;
   try {
-    const { name, role, password } = req.body;
-
-    if (!password || typeof password !== "string" || password.length < 6) {
-      res.status(400).json({ error: "Password must be at least 6 characters long." });
-      return;
-    }
-    if (role !== "FARMER" && role !== "RESTAURANT") {
-      res.status(400).json({ error: "Role must be strictly FARMER or RESTAURANT" });
-      return;
-    }
-
     const hashedPassword = await bcrypt.hash(password, 10);
     const newUser = await pool.query(
       "INSERT INTO users (name, role, password) VALUES($1, $2, $3) RETURNING id, name, role",
@@ -27,15 +33,28 @@ router.post("/users", async (req: Request, res: Response) => {
 
     res.status(201).json({ message: "User created successfully", user: newUser.rows[0] });
   } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
+      res.status(409).json({ error: "An account with these details already exists." });
+      return;
+    }
     console.error("Create user error:", error);
     res.status(500).json({ error: "Internal Server Error while creating user" });
   }
 });
 
-router.post("/login", async (req: Request, res: Response) => {
+router.post("/login", authLimiter, async (req: Request, res: Response) => {
+  const parsed = loginSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: formatValidationError(parsed.error.issues) });
+    return;
+  }
+
+  const { name, password } = parsed.data;
   try {
-    const { name, password } = req.body;
-    const userResult = await pool.query("SELECT * FROM users WHERE name = $1", [name]);
+    const userResult = await pool.query(
+      "SELECT id, name, role, password FROM users WHERE name = $1",
+      [name],
+    );
 
     if (userResult.rowCount === 0) {
       res.status(401).json({ error: "Invalid credentials." });
