@@ -1,8 +1,8 @@
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useCallback, useEffect, useState, useMemo } from "react";
 import { io } from "socket.io-client";
 import "./App.css";
 
-const API_BASE = "http://localhost:3000";
+const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:3000").replace(/\/$/, "");
 const socket = io(API_BASE, {
   transports: ["websocket", "polling"],
   reconnection: true,
@@ -38,6 +38,22 @@ interface ToastMessage {
   text: string;
 }
 
+interface MarketUpdatePayload {
+  auction_id: number | string;
+  new_bid: number | string;
+  winner_id: number;
+  winner_name: string;
+  item_name?: string;
+}
+
+interface AuctionCreatedPayload {
+  auction?: Auction;
+}
+
+interface AuctionDeletedPayload {
+  auction_id: number | string;
+}
+
 // Helper to format local date to YYYY-MM-DDTHH:mm
 const formatLocalInputDate = (d: Date) => {
   const year = d.getFullYear();
@@ -71,6 +87,7 @@ export default function App() {
   const [farmerSubFilter, setFarmerSubFilter] = useState<"all" | "active" | "concluded">("all");
   const [bidInputs, setBidInputs] = useState<{ [auctionId: number]: string }>({});
   const [socketConnected, setSocketConnected] = useState(() => socket.connected);
+  const [currentTime, setCurrentTime] = useState(() => Date.now());
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   // Create Auction Form State (Farmer) - defaults to 24h from now
@@ -85,18 +102,27 @@ export default function App() {
   });
   const [creatingAuction, setCreatingAuction] = useState(false);
 
-  const addToast = (text: string, type: "success" | "info" | "error" = "info") => {
+  const addToast = useCallback((text: string, type: "success" | "info" | "error" = "info") => {
     const id = Math.random().toString(36).substring(2, 9);
     setToasts((prev) => [...prev, { id, text, type }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4500);
-  };
+  }, []);
+
+  const handleLogout = useCallback(() => {
+    localStorage.removeItem("marketToken");
+    localStorage.removeItem("marketUser");
+    setToken("");
+    setUser(null);
+    setActiveTab("market");
+    addToast("Logged out of market portal.", "info");
+  }, [addToast]);
 
   // Helper to calculate auction remaining time and validity
   const getAuctionTimeStatus = (dateStr: string) => {
     const endTime = new Date(dateStr).getTime();
-    const now = Date.now();
+    const now = currentTime;
     const diffMs = endTime - now;
     const isExpired = diffMs <= 0;
 
@@ -119,15 +145,12 @@ export default function App() {
     const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
     const diffMins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
 
-    let remainingText = "";
-    if (diffHours >= 24) {
-      const days = Math.floor(diffHours / 24);
-      remainingText = `${days}d ${diffHours % 24}h left`;
-    } else if (diffHours > 0) {
-      remainingText = `${diffHours}h ${diffMins}m left`;
-    } else {
-      remainingText = `${Math.max(1, diffMins)}m left`;
-    }
+    const remainingText =
+      diffHours >= 24
+        ? `${Math.floor(diffHours / 24)}d ${diffHours % 24}h left`
+        : diffHours > 0
+          ? `${diffHours}h ${diffMins}m left`
+          : `${Math.max(1, diffMins)}m left`;
 
     return {
       isExpired: false,
@@ -147,17 +170,23 @@ export default function App() {
   };
 
   // Fetch all auctions
-  const fetchAuctions = async () => {
+  const fetchAuctions = useCallback(async () => {
     try {
       const res = await fetch(`${API_BASE}/api/auctions`);
       if (res.ok) {
         const data = await res.json();
         setAuctions(data);
       }
-    } catch (err) {
-      console.error("Failed to load auctions", err);
+    } catch (error) {
+      console.error("Failed to load auctions", error);
     }
-  };
+  }, []);
+
+  // Keep time-dependent auction labels and filters fresh without reading the clock during render.
+  useEffect(() => {
+    const interval = window.setInterval(() => setCurrentTime(Date.now()), 30_000);
+    return () => window.clearInterval(interval);
+  }, []);
 
   // Check auth session
   useEffect(() => {
@@ -176,11 +205,13 @@ export default function App() {
         })
         .catch(() => handleLogout());
     }
-  }, [token]);
+  }, [token, user, handleLogout]);
 
   // Initial Load & Socket listeners
   useEffect(() => {
-    fetchAuctions();
+    // This request is asynchronous; its response populates the initial remote data.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void fetchAuctions();
 
     // Immediately synchronize connection state
     if (socket.connected) {
@@ -193,7 +224,7 @@ export default function App() {
     const onDisconnect = () => setSocketConnected(false);
     const onConnectError = () => setSocketConnected(false);
 
-    const onMarketUpdate = (data: any) => {
+    const onMarketUpdate = (data: MarketUpdatePayload) => {
       setAuctions((prev) =>
         prev.map((auc) =>
           auc.id === Number(data.auction_id)
@@ -212,17 +243,18 @@ export default function App() {
       );
     };
 
-    const onAuctionCreated = (data: any) => {
-      if (data.auction) {
-        setAuctions((prev) => [data.auction, ...prev]);
+    const onAuctionCreated = (data: AuctionCreatedPayload) => {
+      const createdAuction = data.auction;
+      if (createdAuction) {
+        setAuctions((prev) => [createdAuction, ...prev]);
         addToast(
-          `🌾 New Produce Listed: ${data.auction.item_name} by ${data.auction.farmer_name || "Farmer"}!`,
+          `🌾 New Produce Listed: ${createdAuction.item_name} by ${createdAuction.farmer_name || "Farmer"}!`,
           "success"
         );
       }
     };
 
-    const onAuctionDeleted = (data: any) => {
+    const onAuctionDeleted = (data: AuctionDeletedPayload) => {
       setAuctions((prev) => prev.filter((auc) => auc.id !== Number(data.auction_id)));
     };
 
@@ -241,7 +273,7 @@ export default function App() {
       socket.off("auction_created", onAuctionCreated);
       socket.off("auction_deleted", onAuctionDeleted);
     };
-  }, []);
+  }, [addToast, fetchAuctions]);
 
   // Handle Login
   const handleLogin = async (e: React.FormEvent) => {
@@ -268,7 +300,7 @@ export default function App() {
       } else {
         addToast(data.error || "Login failed. Check your credentials.", "error");
       }
-    } catch (err) {
+    } catch {
       addToast("Server connection error. Please make sure the backend is running.", "error");
     } finally {
       setAuthLoading(false);
@@ -316,21 +348,11 @@ export default function App() {
       } else {
         addToast(data.error || "Registration failed.", "error");
       }
-    } catch (err) {
+    } catch {
       addToast("Server connection error during registration.", "error");
     } finally {
       setAuthLoading(false);
     }
-  };
-
-  // Logout
-  const handleLogout = () => {
-    localStorage.removeItem("marketToken");
-    localStorage.removeItem("marketUser");
-    setToken("");
-    setUser(null);
-    setActiveTab("market");
-    addToast("Logged out of market portal.", "info");
   };
 
   // Farmer: Create Auction
@@ -384,7 +406,7 @@ export default function App() {
       } else {
         addToast(data.error || "Failed to create auction.", "error");
       }
-    } catch (err) {
+    } catch {
       addToast("Error contacting server.", "error");
     } finally {
       setCreatingAuction(false);
@@ -455,7 +477,7 @@ export default function App() {
       } else {
         addToast(data.error || "Bid could not be accepted.", "error");
       }
-    } catch (err) {
+    } catch {
       addToast("Server communication error.", "error");
     }
   };
@@ -467,18 +489,18 @@ export default function App() {
   }, [auctions, user]);
 
   const activeFarmerCount = useMemo(() => {
-    const now = Date.now();
+    const now = currentTime;
     return farmerAuctions.filter((a) => new Date(a.end_time).getTime() > now).length;
-  }, [farmerAuctions]);
+  }, [farmerAuctions, currentTime]);
 
   const concludedFarmerCount = useMemo(() => {
-    const now = Date.now();
+    const now = currentTime;
     return farmerAuctions.filter((a) => new Date(a.end_time).getTime() <= now).length;
-  }, [farmerAuctions]);
+  }, [farmerAuctions, currentTime]);
 
   // Filtered auctions based on role and tab
   const displayedAuctions = useMemo(() => {
-    const now = Date.now();
+    const now = currentTime;
 
     // FARMER'S PRODUCE LISTINGS
     if (activeTab === "my-listings" && user?.role === "FARMER") {
@@ -494,7 +516,7 @@ export default function App() {
     // MAIN LIVE PRODUCE MARKET: ONLY show live / active auctions!
     // As requested: "delete all those bids which got ended from frontend and only show the live bids"
     return auctions.filter((a) => new Date(a.end_time).getTime() > now);
-  }, [auctions, activeTab, user, farmerSubFilter, farmerAuctions]);
+  }, [auctions, activeTab, user, farmerSubFilter, farmerAuctions, currentTime]);
 
   return (
     <div className="app-shell">

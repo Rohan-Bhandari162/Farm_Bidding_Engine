@@ -1,0 +1,101 @@
+name: Backend and Frontend CI
+
+concurrency:
+  group: farm-bidding-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, refactor/backend-deduplication]
+
+jobs:
+  backend:
+    name: Backend typecheck, integration tests, and build
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: farm_bidding_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d farm_bidding_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_HOST: localhost
+      DB_PORT: 5432
+      DB_NAME: farm_bidding_test
+      JWT_SECRET: integration-test-only-secret-change-this-value
+      CORS_ORIGIN: http://localhost:5173
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Regenerate backend package lock
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
+      - name: Install backend dependencies
+        run: npm ci
+
+      - name: Commit synchronized backend lockfile
+        if: github.event_name == 'push' && github.ref == 'refs/heads/refactor/backend-deduplication'
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "chore: synchronize backend npm lockfile"
+          file_pattern: package-lock.json
+
+      - name: Apply database migrations
+        run: npm run migrate
+
+      - name: Run database and Socket.IO integration tests
+        run: npm run test:integration
+
+      - name: Run backend typecheck
+        run: npm run typecheck
+
+      - name: Build backend
+        run: npm run build
+
+  frontend:
+    name: Frontend lint and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Lint frontend
+        run: npm run lint
+
+      - name: Build frontend
+        run: npm run build

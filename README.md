@@ -1,118 +1,62 @@
 # Farm Bidding Engine
 
-A high-performance, real-time wholesale produce auction platform connecting **Farmers** directly with **Restaurants**. Built to eliminate middlemen, provide fair prices to agricultural producers, and give culinary businesses direct access to fresh, farm-grade harvest.
+A real-time wholesale produce marketplace connecting farmers directly with restaurants. Farmers publish produce auctions; restaurants place competing bids; connected clients receive marketplace updates through Socket.IO.
 
----
+## Features
 
-## Key Features
+- Farmer and restaurant registration and login
+- JWT-based authentication and role checks
+- Farmer auction creation and deletion
+- Restaurant bidding with PostgreSQL row-level locking
+- Real-time auction, bid, and deletion events
+- PostgreSQL connection pooling
+- Request validation, authentication rate limiting, Helmet security headers, and configurable CORS
 
-### Farmer Portal (Green Agriculture Theme)
-- **Produce Auction Deployment**: List harvest items with produce name, batch quantity (e.g., `100 kg`, `50 crates`), starting base price, and custom closing date/time.
-- **Smart Duration Presets**: Quick duration selectors (`+2 Hours`, `+12 Hours`, `+24 Hours / Tomorrow`, `+3 Days`) with automatic local time conversion.
-- **Produce Management**: Track personal produce listings, starting bids, and live incoming buyer offers.
-- **Real-Time Bidding Alerts**: Instant WebSocket notification when restaurants place competitive bids on your produce.
+## Tech stack
 
-### Restaurant Buyer Portal (Amber Gastronomy Theme)
-- **Live Wholesale Marketplace**: Browse active produce auctions across regional farms with transparent farmer identities.
-- **One-Click Quick Bidding**: Fast bid chips (`Min Required`, `+₹50`, `+₹100`, `+₹500`) to outbid competitors instantly.
-- **Live Time Remaining & Expiry**: Dynamic countdown timers (`LIVE • 4h left`) and precise closing timestamps.
-- **Instant Outbid Alerts**: Real-time push notifications whenever a competing restaurant places a higher bid.
+| Area | Technology |
+| --- | --- |
+| Backend | Node.js, TypeScript, Express 5 |
+| Database | PostgreSQL, `pg` |
+| Authentication | JWT, bcrypt |
+| Validation | Zod |
+| Real-time | Socket.IO |
+| Frontend | React 19, TypeScript, Vite |
+| CI | GitHub Actions |
 
-### Enterprise Architecture & Concurrency Control
-- **Anti-Race Condition Bidding Engine**: Uses PostgreSQL **Row-Level Locking** (`SELECT ... FOR UPDATE`) inside ACID transactions (`BEGIN` / `COMMIT` / `ROLLBACK`) to guarantee that concurrent simultaneous bids are serialized without data conflicts or stale overwrites.
-- **Strict Role-Based Access Control (RBAC)**: Only verified `FARMER` accounts can create produce listings; only verified `RESTAURANT` accounts can place bids. Farmers are strictly prevented from bidding on their own produce.
-- **Timezone Drift Protection**: Migrated to PostgreSQL `TIMESTAMPTZ` with ISO 8601 UTC normalization to ensure zero timezone drift between server, database, and client browsers.
-- **Modern Glassmorphic UI**: Custom Vanilla CSS with blurred backdrop glass panels, smooth status pulsing micro-animations, and responsive mobile-first layouts.
+## Repository structure
 
----
-
-## Tech Stack
-
-### Backend
-- **Runtime & Language**: Node.js & TypeScript
-- **Web Framework**: Express.js 5
-- **Real-Time Engine**: Socket.io
-- **Database**: PostgreSQL with `pg` connection pooling
-- **Security**: JSON Web Tokens (JWT) & `bcrypt` password hashing
-- **Development Tooling**: `ts-node-dev` with instant hot-reloading
-
-### Frontend
-- **Framework**: React 19 + TypeScript
-- **Build Tool**: Vite 8
-- **Real-Time Client**: Socket.io Client
-- **Design System**: Vanilla CSS (Dark Mode Glassmorphism, CSS Variables, Flexbox/Grid)
-- **Typography**: Plus Jakarta Sans & JetBrains Mono
-
----
-
-## Project Structure
-
-```
-farm-bidding-engine/
-├── .env                       # Environment configuration
-├── package.json               # Backend dependencies & dev scripts
-├── tsconfig.json              # Backend TypeScript configuration
-├── src/                       # Backend Source Code
-│   ├── db.ts                  # PostgreSQL connection pool configuration
-│   ├── index.ts               # Express server, WebSockets & API routes
-│   ├── middleware/            # Auth & verification middleware
-│   └── routes/                # Modular route handlers
-└── frontend/                  # Frontend Client (React + Vite)
-    ├── package.json           # Frontend dependencies & scripts
-    ├── vite.config.ts         # Vite configuration
-    └── src/
-        ├── App.tsx            # Main application component & role views
-        ├── App.css            # Glassmorphism design system & portal styles
-        ├── index.css          # Base resets & color variables
-        └── main.tsx           # React DOM bootstrap
+```text
+.
+├── .github/workflows/ci.yml
+├── frontend/
+│   └── src/
+│       └── App.tsx
+├── src/
+│   ├── config/db.ts
+│   ├── middleware/auth.ts
+│   ├── routes/
+│   │   ├── auth.ts
+│   │   └── marketplace.ts
+│   ├── validation/schemas.ts
+│   └── index.ts
+├── package.json
+├── package-lock.json
+└── tsconfig.json
 ```
 
----
+## Requirements
 
-## Database Schema
+- Node.js 22 recommended
+- npm
+- PostgreSQL 14 or later
 
-### 1. `users`
-| Column | Type | Description |
-| :--- | :--- | :--- |
-| `id` | `SERIAL PRIMARY KEY` | Unique user identifier |
-| `name` | `VARCHAR(255)` | Business or individual name |
-| `role` | `VARCHAR(50)` | Strictly `'FARMER'` or `'RESTAURANT'` |
-| `password` | `VARCHAR(255)` | Salted bcrypt hash |
-| `created_at` | `TIMESTAMPTZ` | Registration timestamp |
+## Local setup
 
-### 2. `auctions`
-| Column | Type | Description |
-| :--- | :--- | :--- |
-| `id` | `SERIAL PRIMARY KEY` | Unique auction listing identifier |
-| `farmer_id` | `INT REFERENCES users(id)` | Farm producer who listed the harvest |
-| `item_name` | `VARCHAR(255)` | Produce name (e.g., Kashmiri Apples) |
-| `quantity` | `VARCHAR(100)` | Available batch volume (e.g., 100 kg) |
-| `starting_price` | `NUMERIC(12, 2)` | Minimum opening bid |
-| `current_highest_bid` | `NUMERIC(12, 2)` | Highest active bid |
-| `end_time` | `TIMESTAMPTZ` | Auction closing date & time |
-| `is_active` | `BOOLEAN` | Listing active flag |
-| `status` | `VARCHAR(50)` | Auction state (`'OPEN'`, `'CLOSED'`) |
-| `created_at` | `TIMESTAMPTZ` | Creation timestamp |
+### 1. Configure the backend
 
-### 3. `bids`
-| Column | Type | Description |
-| :--- | :--- | :--- |
-| `id` | `SERIAL PRIMARY KEY` | Unique bid identifier |
-| `auction_id` | `INT REFERENCES auctions(id)` | Target auction |
-| `restaurant_id` | `INT REFERENCES users(id)` | Restaurant bidder |
-| `bid_amount` | `NUMERIC(12, 2)` | Submitted bid amount |
-| `created_at` | `TIMESTAMPTZ` | Bid timestamp |
+Create a root `.env` file:
 
----
-
-## Getting Started
-
-### 1. Prerequisites
-- **Node.js** (v18 or higher)
-- **PostgreSQL** (v14 or higher) running locally or remotely
-
-### 2. Configure Environment (`.env`)
-Create a `.env` file in the root directory:
 ```env
 PORT=3000
 DB_USER=postgres
@@ -120,62 +64,113 @@ DB_PASSWORD=your_postgres_password
 DB_HOST=localhost
 DB_PORT=5432
 DB_NAME=bidding_engine
-JWT_SECRET=your_super_secret_jwt_key
+JWT_SECRET=replace_with_a_long_random_secret
+CORS_ORIGIN=http://localhost:5173
 ```
 
-### 3. Install Dependencies
-```bash
-# Install backend dependencies
-npm install
+Do not commit `.env` or share your database password or JWT secret.
 
-# Install frontend dependencies
+Create the database, then apply the versioned schema migration from the repository root:\n\n```bash\nnpm run migrate\n```\n\nThe migration creates `users`, `auctions`, `bids`, their foreign keys/check constraints, and indexes. It is tracked in `schema_migrations` and is safe to run again after it has been applied.
+
+### 2. Install dependencies
+
+From the repository root:
+
+```bash
+npm ci
 npm --prefix frontend install
 ```
 
-### 4. Run Locally
+### 3. Configure and run the frontend
 
-#### Start the Backend Server:
+Create `frontend/.env` if the backend is not running at the default URL:
+
+```env
+VITE_API_URL=http://localhost:3000
+```
+
+Start the backend in one terminal:
+
 ```bash
 npm run dev
 ```
-*Backend runs on `http://localhost:3000` with WebSocket listeners active.*
 
-#### Start the Frontend Client:
+Start the frontend in another terminal:
+
 ```bash
 npm --prefix frontend run dev
 ```
-*Frontend runs on `http://localhost:5173` with Vite HMR.*
 
----
+The frontend defaults to `http://localhost:3000` when `VITE_API_URL` is not set. For a deployed frontend, set `VITE_API_URL` to the public backend URL and set backend `CORS_ORIGIN` to the exact frontend origin (comma-separated if more than one).
 
-## API Reference
+## Backend scripts
+
+```bash
+npm run dev        # Run the TypeScript backend with reload
+npm run typecheck  # Check TypeScript without emitting files
+npm run build      # Compile backend into dist/\nnpm run migrate    # Apply pending PostgreSQL migrations\nnpm run test:integration # Run DB-backed API and Socket.IO integration tests
+```
+
+Frontend scripts:
+
+```bash
+npm --prefix frontend run dev
+npm --prefix frontend run build
+npm --prefix frontend run lint
+```
+
+## API reference
+
+All routes are prefixed with `/api`.
 
 ### Authentication
-- `POST /api/users` — Register a new account (`name`, `role: "FARMER" | "RESTAURANT"`, `password >= 6 chars`).
-- `POST /api/login` — Sign in with credentials, returns JWT token & user payload.
-- `GET /api/me` — Retrieve active session profile using `Authorization: Bearer <token>`.
 
-### Marketplace & Auctions
-- `GET /api/auctions` — List all produce auctions with seller information.
-- `POST /api/auctions` — Create a new produce listing *(Farmer only, Bearer Token required)*.
-- `POST /api/bids` — Place a bid with ACID concurrency locks *(Restaurant only, Bearer Token required)*.
-- `GET /api/bids/highest` — Fetch the global leading bid.
-- `GET /api/health` — Check database connection and server status.
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| POST | `/users` | Register with `name`, `role`, and `password` |
+| POST | `/login` | Authenticate with `name` and `password`; returns a JWT |
+| GET | `/me` | Return the authenticated user's profile |
 
-### Real-Time WebSocket Events
-- `market_update` — Broadcasted to all connected clients on every accepted bid with `auction_id`, `new_bid`, `winner_name`, and `item_name`.
-- `auction_created` — Broadcasted to all clients whenever a farmer launches a new produce auction.
+Roles are `FARMER` and `RESTAURANT`. Protected routes expect:
 
----
+```http
+Authorization: Bearer <token>
+```
 
-## Testing with Demo Accounts
-The frontend login screen includes one-click demo credentials:
-- **Farmer Account**: `Rohan bhandari` / `supersecretpassword`
-- **Restaurant Account**: `The Secure Spoon` / `supersecretpassword`
+### Marketplace
 
-You can also use the **Create Account (Sign Up)** tab to instantly register your own custom Farmer or Restaurant profiles!
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/auctions` | List auctions with farmer and highest-bidder information |
+| POST | `/auctions` | Create an auction (farmer only) |
+| DELETE | `/auctions/:id` | Delete an auction owned by the authenticated farmer |
+| POST | `/bids` | Place a bid (restaurant only) |
+| GET | `/bids/highest` | Return the highest bid across the marketplace |
+| GET | `/health` | Check API and database connectivity |
 
----
+Auction creation expects `item_name`, `quantity`, `starting_price`, and a future ISO 8601 `end_time`. Bid placement expects a positive integer `auction_id` and positive `bid_amount`. The server validates these inputs; database constraints should also be used as a final integrity boundary.
 
-## License
-ISC License.
+### Socket.IO events
+
+| Event | Payload purpose |
+| --- | --- |
+| `auction_created` | Includes the newly created auction |
+| `market_update` | Includes auction ID, new bid, winning restaurant, and produce name |
+| `auction_deleted` | Includes the deleted auction ID |
+
+## Auction concurrency
+
+Bid placement runs inside a PostgreSQL transaction and locks the target auction row using `SELECT ... FOR UPDATE`. This serializes competing bids for the same auction so each bid is checked against the latest committed highest bid. The auction's current-highest-bid field and bid ledger row are written in the same transaction.
+
+## Security and configuration notes
+
+- Keep `JWT_SECRET` private and use a long, random value in deployed environments.
+- Set `CORS_ORIGIN` to the exact trusted frontend origin(s); the development default permits localhost Vite origins.
+- Authentication endpoints are rate-limited.
+- Request bodies are size-limited and Helmet sets common security headers.
+- Use HTTPS in production.
+- Back up PostgreSQL and apply schema changes through reviewed migrations before production deployments.
+
+## Validation status
+
+The backend CI workflow starts an isolated PostgreSQL service, runs migrations, and executes integration tests for registration/login, profile lookup, auction creation/deletion, role restrictions, bid validation, concurrent bids, and Socket.IO events. It then runs `npm ci`, `npm run typecheck`, and `npm run build`. The frontend CI uses `npm ci`, ESLint, and a production build. Run the integration suite only against a dedicated test database: it truncates the marketplace tables.
