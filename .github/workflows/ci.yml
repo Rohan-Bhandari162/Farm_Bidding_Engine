@@ -8,8 +8,30 @@ on:
 
 jobs:
   backend:
-    name: Backend typecheck and build
+    name: Backend typecheck, integration tests, and build
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: farm_bidding_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d farm_bidding_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_HOST: localhost
+      DB_PORT: 5432
+      DB_NAME: farm_bidding_test
+      JWT_SECRET: integration-test-only-secret-change-this-value
+      CORS_ORIGIN: http://localhost:5173
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -22,6 +44,15 @@ jobs:
 
       - name: Install backend dependencies
         run: npm ci
+
+      - name: Install frontend dependencies for Socket.IO integration client
+        run: npm ci --prefix frontend
+
+      - name: Apply database migrations
+        run: npm run migrate
+
+      - name: Run database and Socket.IO integration tests
+        run: npm run test:integration
 
       - name: Run backend typecheck
         run: npm run typecheck
@@ -46,8 +77,8 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Install frontend dependencies and reconcile the existing lockfile
-        run: npm install --no-audit --no-fund
+      - name: Install frontend dependencies
+        run: npm ci
 
       - name: Lint frontend
         run: npm run lint
