@@ -244,10 +244,11 @@ export default function App() {
     };
 
     const onAuctionCreated = (data: AuctionCreatedPayload) => {
-      if (data.auction) {
-        setAuctions((prev) => [data.auction, ...prev]);
+      const createdAuction = data.auction;
+      if (createdAuction) {
+        setAuctions((prev) => [createdAuction, ...prev]);
         addToast(
-          `🌾 New Produce Listed: ${data.auction.item_name} by ${data.auction.farmer_name || "Farmer"}!`,
+          `🌾 New Produce Listed: ${createdAuction.item_name} by ${createdAuction.farmer_name || "Farmer"}!`,
           "success"
         );
       }
