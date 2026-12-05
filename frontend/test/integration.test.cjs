@@ -4,7 +4,7 @@ const { once } = require("node:events");
 const { io: connectSocket } = require("socket.io-client");
 const { createApplication } = require("../../src/app");
 const pool = require("../../src/config/db").default;
-const { runMigrations } = require("../../scripts/migrate");
+const { runMigrations } = require("../../src/scripts/migrate");
 
 let httpServer;
 let io;
