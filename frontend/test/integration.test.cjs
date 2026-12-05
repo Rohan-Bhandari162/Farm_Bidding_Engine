@@ -145,6 +145,13 @@ test("auth, auction lifecycle, bidding concurrency, and Socket.IO events", async
   });
   assert.equal(lowBid.response.status, 400);
 
+  const invalidPrecisionBid = await request("/api/bids", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${restaurantA.token}` },
+    body: JSON.stringify({ auction_id: auctionId, bid_amount: 99.999 }),
+  });
+  assert.equal(invalidPrecisionBid.response.status, 400);
+
   const farmerBid = await request("/api/bids", {
     method: "POST",
     headers: { Authorization: `Bearer ${farmer.token}` },
