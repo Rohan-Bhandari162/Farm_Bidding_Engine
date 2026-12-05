@@ -3,6 +3,21 @@ import { Server } from "socket.io";
 import { PoolClient } from "pg";
 import pool from "../config/db";
 import { authenticateToken } from "../middleware/auth";
+import {
+  createAuctionSchema,
+  formatValidationError,
+  placeBidSchema,
+} from "../validation/schemas";
+
+class MarketplaceError extends Error {
+  constructor(
+    message: string,
+    public readonly statusCode: number,
+  ) {
+    super(message);
+    this.name = "MarketplaceError";
+  }
+}
 
 export const createMarketplaceRouter = (io: Server) => {
   const router = Router();
@@ -31,43 +46,67 @@ export const createMarketplaceRouter = (io: Server) => {
   });
 
   router.delete("/auctions/:id", authenticateToken, async (req: Request, res: Response) => {
+    const auctionId = Number(req.params.id);
+    if (!Number.isSafeInteger(auctionId) || auctionId <= 0) {
+      res.status(400).json({ error: "Auction ID must be a positive integer." });
+      return;
+    }
+
+    let client: PoolClient | undefined;
+    let transactionStarted = false;
     try {
-      const auctionId = req.params.id;
-      const check = await pool.query("SELECT * FROM auctions WHERE id = $1", [auctionId]);
+      client = await pool.connect();
+      await client.query("BEGIN");
+      transactionStarted = true;
+
+      const check = await client.query(
+        "SELECT farmer_id FROM auctions WHERE id = $1 FOR UPDATE",
+        [auctionId],
+      );
       if (check.rowCount === 0) {
-        res.status(404).json({ error: "Auction not found" });
-        return;
+        throw new MarketplaceError("Auction not found", 404);
       }
       if (check.rows[0].farmer_id !== req.user!.id) {
-        res.status(403).json({ error: "Forbidden. You can only delete your own auctions." });
-        return;
+        throw new MarketplaceError(
+          "Forbidden. You can only delete your own auctions.",
+          403,
+        );
       }
 
-      // Keep the existing delete behavior, but make the two deletes atomic.
-      const client = await pool.connect();
-      try {
-        await client.query("BEGIN");
-        await client.query("DELETE FROM bids WHERE auction_id = $1", [auctionId]);
-        await client.query("DELETE FROM auctions WHERE id = $1", [auctionId]);
-        await client.query("COMMIT");
-      } catch (error) {
-        await client.query("ROLLBACK");
-        throw error;
-      } finally {
-        client.release();
-      }
+      await client.query("DELETE FROM bids WHERE auction_id = $1", [auctionId]);
+      await client.query("DELETE FROM auctions WHERE id = $1", [auctionId]);
+      await client.query("COMMIT");
+      transactionStarted = false;
 
-      io.emit("auction_deleted", { auction_id: Number(auctionId) });
+      io.emit("auction_deleted", { auction_id: auctionId });
       res.json({ message: "Auction deleted successfully" });
     } catch (error) {
+      if (client && transactionStarted) {
+        try {
+          await client.query("ROLLBACK");
+        } catch (rollbackError) {
+          console.error("Auction deletion rollback error:", rollbackError);
+        }
+      }
+      if (error instanceof MarketplaceError) {
+        res.status(error.statusCode).json({ error: error.message });
+        return;
+      }
       console.error("Delete auction error:", error);
       res.status(500).json({ error: "Failed to delete auction" });
+    } finally {
+      client?.release();
     }
   });
 
   router.post("/auctions", authenticateToken, async (req: Request, res: Response) => {
+    const parsed = createAuctionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: formatValidationError(parsed.error.issues) });
+      return;
+    }
+
     try {
-      const { item_name, quantity, starting_price, end_time } = req.body;
       const farmerId = req.user!.id;
       const userCheck = await pool.query(
         "SELECT id, name, role FROM users WHERE id = $1",
@@ -82,6 +121,7 @@ export const createMarketplaceRouter = (io: Server) => {
         return;
       }
 
+      const { item_name, quantity, starting_price, end_time } = parsed.data;
       const newAuction = await pool.query(
         `INSERT INTO auctions (farmer_id, item_name, quantity, starting_price, end_time)
          VALUES ($1, $2, $3, $4, $5) RETURNING *`,
@@ -100,63 +140,79 @@ export const createMarketplaceRouter = (io: Server) => {
   });
 
   router.post("/bids", authenticateToken, async (req: Request, res: Response) => {
-    const { auction_id, bid_amount } = req.body;
-    const restaurantId = req.user!.id;
-    if (!auction_id || bid_amount === undefined || bid_amount === null) {
-      res.status(400).json({ error: "All fields are required." });
-      return;
-    }
-    const amount = Number(bid_amount);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      res.status(400).json({ error: "Bid amount must be positive." });
+    const parsed = placeBidSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: formatValidationError(parsed.error.issues) });
       return;
     }
 
+    const { auction_id, bid_amount } = parsed.data;
+    const restaurantId = req.user!.id;
     let client: PoolClient | undefined;
+    let transactionStarted = false;
+
     try {
       client = await pool.connect();
       await client.query("BEGIN");
+      transactionStarted = true;
 
       const userCheck = await client.query(
         "SELECT id, name, role FROM users WHERE id = $1",
         [restaurantId],
       );
-      if (userCheck.rowCount === 0) throw new Error("Restaurant does not exist.");
-      if (userCheck.rows[0].role !== "RESTAURANT") throw new Error("Only restaurants can bid.");
+      if (userCheck.rowCount === 0) {
+        throw new MarketplaceError("Restaurant does not exist.", 404);
+      }
+      if (userCheck.rows[0].role !== "RESTAURANT") {
+        throw new MarketplaceError("Only restaurants can bid.", 403);
+      }
 
       const auctionRes = await client.query(
         "SELECT * FROM auctions WHERE id = $1 FOR UPDATE",
         [auction_id],
       );
-      if (auctionRes.rowCount === 0) throw new Error("Auction not found.");
+      if (auctionRes.rowCount === 0) {
+        throw new MarketplaceError("Auction not found.", 404);
+      }
 
       const auction = auctionRes.rows[0];
-      if (new Date(auction.end_time) <= new Date()) throw new Error("Auction has already ended.");
-      if (auction.farmer_id === restaurantId) throw new Error("You cannot bid on your own auction.");
+      if (new Date(auction.end_time) <= new Date()) {
+        throw new MarketplaceError("Auction has already ended.", 400);
+      }
+      if (auction.farmer_id === restaurantId) {
+        throw new MarketplaceError("You cannot bid on your own auction.", 403);
+      }
 
       const currentBid = Number(auction.current_highest_bid);
       const startingPrice = Number(auction.starting_price);
-      if (currentBid === 0 && amount < startingPrice) {
-        throw new Error(`Bid must be at least the starting price of ₹${startingPrice}`);
+      if (currentBid === 0 && bid_amount < startingPrice) {
+        throw new MarketplaceError(
+          `Bid must be at least the starting price of ₹${startingPrice}`,
+          400,
+        );
       }
-      if (currentBid > 0 && amount <= currentBid) {
-        throw new Error(`Bid must be strictly higher than ₹${currentBid}`);
+      if (currentBid > 0 && bid_amount <= currentBid) {
+        throw new MarketplaceError(
+          `Bid must be strictly higher than ₹${currentBid}`,
+          400,
+        );
       }
 
       const auctionUpdate = await client.query(
         "UPDATE auctions SET current_highest_bid = $1 WHERE id = $2 RETURNING *",
-        [amount, auction_id],
+        [bid_amount, auction_id],
       );
       const newBid = await client.query(
         "INSERT INTO bids (auction_id, restaurant_id, bid_amount) VALUES ($1, $2, $3) RETURNING *",
-        [auction_id, restaurantId, amount],
+        [auction_id, restaurantId, bid_amount],
       );
       await client.query("COMMIT");
+      transactionStarted = false;
 
       io.emit("market_update", {
         message: "NEW HIGH BID!",
         auction_id,
-        new_bid: amount,
+        new_bid: bid_amount,
         winner_id: restaurantId,
         winner_name: userCheck.rows[0].name,
         item_name: auction.item_name,
@@ -167,13 +223,19 @@ export const createMarketplaceRouter = (io: Server) => {
         auction_status: auctionUpdate.rows[0],
       });
     } catch (error) {
-      if (client) {
-        try { await client.query("ROLLBACK"); }
-        catch (rollbackError) { console.error("Bid rollback error:", rollbackError); }
+      if (client && transactionStarted) {
+        try {
+          await client.query("ROLLBACK");
+        } catch (rollbackError) {
+          console.error("Bid rollback error:", rollbackError);
+        }
       }
-      const message = error instanceof Error ? error.message : "Transaction failed.";
-      console.error("Transaction error:", message);
-      res.status(400).json({ error: message });
+      if (error instanceof MarketplaceError) {
+        res.status(error.statusCode).json({ error: error.message });
+        return;
+      }
+      console.error("Bid transaction error:", error);
+      res.status(500).json({ error: "Failed to process bid. Please try again." });
     } finally {
       client?.release();
     }
