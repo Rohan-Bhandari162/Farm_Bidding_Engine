@@ -70,7 +70,7 @@ CORS_ORIGIN=http://localhost:5173
 
 Do not commit `.env` or share your database password or JWT secret.
 
-Create the database and apply the schema used by the application. The repository currently documents the expected tables but does not include a versioned database migration; the relevant tables are `users`, `auctions`, and `bids`. Ensure the schema has the columns referenced by the API before starting the server.
+Create the database, then apply the versioned schema migration from the repository root:\n\n```bash\nnpm run migrate\n```\n\nThe migration creates `users`, `auctions`, `bids`, their foreign keys/check constraints, and indexes. It is tracked in `schema_migrations` and is safe to run again after it has been applied.
 
 ### 2. Install dependencies
 
@@ -108,7 +108,7 @@ The frontend defaults to `http://localhost:3000` when `VITE_API_URL` is not set.
 ```bash
 npm run dev        # Run the TypeScript backend with reload
 npm run typecheck  # Check TypeScript without emitting files
-npm run build      # Compile backend into dist/
+npm run build      # Compile backend into dist/\nnpm run migrate    # Apply pending PostgreSQL migrations\nnpm run test:integration # Run DB-backed API and Socket.IO integration tests
 ```
 
 Frontend scripts:
@@ -173,4 +173,4 @@ Bid placement runs inside a PostgreSQL transaction and locks the target auction 
 
 ## Validation status
 
-The backend CI workflow runs `npm ci`, `npm run typecheck`, and `npm run build`. These checks do not replace database-backed integration tests; registration, login, auction lifecycle, concurrent bidding, and Socket.IO behaviour should be exercised against a test database before deployment.
+The backend CI workflow starts an isolated PostgreSQL service, runs migrations, and executes integration tests for registration/login, profile lookup, auction creation/deletion, role restrictions, bid validation, concurrent bids, and Socket.IO events. It then runs `npm ci`, `npm run typecheck`, and `npm run build`. The frontend CI uses `npm ci`, ESLint, and a production build. Run the integration suite only against a dedicated test database: it truncates the marketplace tables.
