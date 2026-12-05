@@ -86,7 +86,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<"market" | "my-listings" | "create">("market");
   const [farmerSubFilter, setFarmerSubFilter] = useState<"all" | "active" | "concluded">("all");
   const [bidInputs, setBidInputs] = useState<{ [auctionId: number]: string }>({});
-  const [socketConnected, setSocketConnected] = useState(() => socket.connected);\n  const [currentTime, setCurrentTime] = useState(() => Date.now());
+  const [socketConnected, setSocketConnected] = useState(() => socket.connected);
+  const [currentTime, setCurrentTime] = useState(() => Date.now());
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   // Create Auction Form State (Farmer) - defaults to 24h from now
