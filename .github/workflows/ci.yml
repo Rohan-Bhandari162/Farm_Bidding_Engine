@@ -8,7 +8,7 @@ on:
 
 jobs:
   typecheck:
-    name: TypeScript typecheck
+    name: TypeScript typecheck and build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -25,3 +25,6 @@ jobs:
 
       - name: Run TypeScript typecheck
         run: npm run typecheck
+
+      - name: Build backend
+        run: npm run build
